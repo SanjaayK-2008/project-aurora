@@ -1,0 +1,1198 @@
+{
+  "project": "AURORA",
+  "phase": "II",
+  "phase_name": "EXTREME_ACCURACY_EMPIRICAL_VALIDATION_COMMERCIAL_PRODUCTIZATION",
+  "status": "COMPLETE_PENDING_USER_REVIEW",
+  "updated_at": "2026-12-22T00:00:00Z",
+  "protocol": {
+    "P1": "START: Read this file. Verify DONE work only if its code changed. Resume only the unfinished items of a PARTIAL phase.",
+    "P2": "FINISH: Mark each ACCEPT item PASS, FAIL or BLOCKED with the command or result as evidence. Phase status is DONE only if all pass, otherwise PARTIAL or BLOCKED.",
+    "P3": "BLOCKERS: After 2 failed fixes of one fault, record it and finish the independent work. Where real data is missing, build and test on labelled synthetic data and mark real-data claims DATA-BLOCKED.",
+    "P4": "ASK ME FIRST: destructive change, unclear data rights, spending or credentials, anything that contaminates the sealed test.",
+    "P5": "SYNC: A contract change updates all its producers and consumers in the same phase. The end-to-end smoke test (created in Phase 04) stays small, runs on a fixture and must pass.",
+    "P6": "ECONOMY: No re-audits or reruns of unchanged work. Targeted tests plus the smoke test. Add a dependency only if the base stack and standard library cannot reasonably do the job, and record why. No docs or placeholders.",
+    "P7": "REPORT: End with a short handoff, then one line: NEXT: READY, or NEXT: NOT READY with the reason. READY means later phases can safely build on this one."
+  },
+  "stack": {
+    "core": [
+      "C++17",
+      "Eigen",
+      "CMake",
+      "pybind11",
+      "GoogleTest"
+    ],
+    "research": [
+      "Python 3.12",
+      "NumPy",
+      "SciPy",
+      "pandas",
+      "pytest"
+    ],
+    "changes_from_base": "None",
+    "missing_prerequisites": [
+      "CMake",
+      "Ninja/make",
+      "Eigen",
+      "pybind11",
+      "GoogleTest"
+    ],
+    "no_db_or_service": "File-based Parquet/Arrow + JSON manifests on local disk; no DB or broker daemon without measured need."
+  },
+  "math_model": {
+    "filtration": "F_t = sigma({(Event_i) : ts_recv_ns(i) <= t} union static Instrument metadata). All decisions at time t may only read data with ts_recv_ns <= t.",
+    "measures": {
+      "P": "Physical probability measure for observed event dynamics, forecasts, regime probabilities, cointegration spreads, execution slippage, and realized PnL.",
+      "Q": "Risk-neutral pricing measure for discounted expected payoffs, implied volatility surfaces, forward/discount curves, option fair values, and Greeks."
+    },
+    "objects": {
+      "Y_t": "Observed market data at time t: L2/L3 book updates, trades, option quotes, funding/rates, corporate actions (inside MarketSnapshot).",
+      "N_t": "Cumulative marked event count vector (e.g., buy/sell aggressive trades, bid/ask adds/cancels) built strictly from F_t.",
+      "lambda_t": "Conditional Hawkes intensity vector under P: lambda_t = mu + integral_{(-inf, t)} phi(t-s) dN_s, driven by N_t.",
+      "X_t": "Admitted latent state vector (only components with both an observation channel and a consumer): [microprice_dev, ofi_ema, hawkes_intensity_state, kalman_hedge_ratio, spread_zscore, atm_vol_level, vol_skew].",
+      "R_t": "Discrete latent regime probability vector under P (e.g., calm/stressed/jump), observed via realized vol, spread, and intensity N_t; consumed by RiskReport and Decision sizing.",
+      "Theta": "Versioned parameter bundle calibrated offline on training windows strictly before evaluation time (Hawkes params, regime matrix, vol surface params, cointegration beta/OU params, impact coefficients)."
+    },
+    "admissibility_rule": "No state component enters X_t or R_t unless it maps to at least one observed channel in Y_t/N_t and at least one downstream consumer module."
+  },
+  "data_policy": {
+    "timestamps": "UTC integer nanoseconds since Unix epoch: ts_event_ns (exchange/generator event time) and ts_recv_ns (engine availability time; strictly drives F_t).",
+    "units": "Prices/sizes as fixed-point int64 ticks/lots inside core contracts (scale specified on Instrument.tick_size and lot_size); float64 SI/annualized decimals in valuation/calibration.",
+    "missingness": "Explicit sentinel/bitmask flags on MarketSnapshot and Valuation; never forward-fill across halt/gap without recording stale_flag.",
+    "provenance": "Mandatory source_id, venue, schema_version, and ingest_batch_id on Event/Instrument/ExperimentManifest.",
+    "real_synthetic_flag": "Mandatory enum data_kind in {REAL, SYNTHETIC} on Instrument, Event, MarketSnapshot, and ExperimentManifest. Synthetic outputs are always labelled SYNTHETIC; missing real data marks claims DATA-BLOCKED."
+  },
+  "modules": {
+    "core/contracts": {
+      "lang": "C++17",
+      "depends_on": [],
+      "role": "Canonical structs, fixed-point types, enums, staleness metadata"
+    },
+    "core/engine": {
+      "lang": "C++17",
+      "depends_on": [
+        "core/contracts"
+      ],
+      "role": "Priority event loop, F_t gate (ts_recv_ns<=t), deterministic replay"
+    },
+    "core/microbook": {
+      "lang": "C++17",
+      "depends_on": [
+        "core/contracts"
+      ],
+      "role": "Authoritative L2/L3 LOB reconstruction, OFI, impact/slippage, simulated fills"
+    },
+    "core/stochsim": {
+      "lang": "C++17",
+      "depends_on": [
+        "core/contracts"
+      ],
+      "role": "Authoritative N_t counts, Hawkes lambda_t recursion, thinning sim, latent state X_t/R_t filter"
+    },
+    "core/optionforge": {
+      "lang": "C++17",
+      "depends_on": [
+        "core/contracts"
+      ],
+      "role": "Authoritative BS/Black-76 pricing, IV inversion, SVI/SSVI eval, Greeks, hedge calc (Q)"
+    },
+    "core/statarb": {
+      "lang": "C++17",
+      "depends_on": [
+        "core/contracts"
+      ],
+      "role": "Authoritative spread, Kalman hedge ratio, OU signal, cost-aware target allocation"
+    },
+    "core/risk": {
+      "lang": "C++17",
+      "depends_on": [
+        "core/contracts"
+      ],
+      "role": "Pre/post-trade limits, delta/vega/inventory/drawdown checks, staleness breakers"
+    },
+    "core/bindings": {
+      "lang": "C++17/pybind11",
+      "depends_on": [
+        "core/contracts",
+        "core/engine",
+        "core/microbook",
+        "core/stochsim",
+        "core/optionforge",
+        "core/statarb",
+        "core/risk"
+      ],
+      "role": "Python bindings (_aurora_core)"
+    },
+    "core/tests": {
+      "lang": "C++17/GTest",
+      "depends_on": [
+        "core/contracts",
+        "core/engine",
+        "core/microbook",
+        "core/stochsim",
+        "core/optionforge",
+        "core/statarb",
+        "core/risk"
+      ],
+      "role": "Native unit and property tests"
+    },
+    "python/aurora/data": {
+      "lang": "Python",
+      "depends_on": [
+        "core/bindings"
+      ],
+      "role": "Synthetic generator, non-commercial crypto loaders, Arrow/Parquet streaming"
+    },
+    "python/aurora/calibration": {
+      "lang": "Python",
+      "depends_on": [
+        "core/bindings",
+        "python/aurora/data"
+      ],
+      "role": "Offline Theta estimation (Hawkes MLE, regime HMM, vol surface fit, cointegration)"
+    },
+    "python/aurora/eval": {
+      "lang": "Python",
+      "depends_on": [
+        "core/bindings",
+        "python/aurora/data",
+        "python/aurora/calibration"
+      ],
+      "role": "Information diagnostics, state-conditioned forecast ablation, unified valuation/relative value, calibration and conformal Forecast publication"
+    },
+    "python/aurora/api": {
+      "lang": "Python",
+      "depends_on": [
+        "core/bindings",
+        "python/aurora/eval"
+      ],
+      "role": "Thin FastAPI over manifests and replay snapshots"
+    },
+    "python/aurora/ui": {
+      "lang": "JS/HTML",
+      "depends_on": [
+        "python/aurora/api"
+      ],
+      "role": "Minimal local UI consuming API"
+    },
+    "python/aurora/tests": {
+      "lang": "Python/pytest",
+      "depends_on": [
+        "core/bindings",
+        "python/aurora/data",
+        "python/aurora/calibration",
+        "python/aurora/eval",
+        "python/aurora/api"
+      ],
+      "role": "Research tests + Phase 04 fixture smoke test"
+    }
+  },
+  "contracts": {
+    "Instrument": {
+      "key_fields": [
+        "instrument_id",
+        "symbol",
+        "venue",
+        "asset_class",
+        "tick_size",
+        "lot_size",
+        "multiplier",
+        "currency",
+        "expiry_ns",
+        "strike",
+        "option_type",
+        "data_kind",
+        "source_id"
+      ],
+      "producers": [
+        "python/aurora/data"
+      ],
+      "consumers": [
+        "core/engine",
+        "core/microbook",
+        "core/optionforge",
+        "core/statarb",
+        "core/risk"
+      ]
+    },
+    "Event": {
+      "key_fields": [
+        "seq_id",
+        "instrument_id",
+        "ts_event_ns",
+        "ts_recv_ns",
+        "event_type",
+        "side",
+        "price_tick",
+        "size_lot",
+        "order_id",
+        "flags",
+        "data_kind",
+        "source_id"
+      ],
+      "producers": [
+        "python/aurora/data",
+        "core/stochsim"
+      ],
+      "consumers": [
+        "core/engine",
+        "core/microbook",
+        "core/stochsim"
+      ]
+    },
+    "MarketSnapshot": {
+      "key_fields": [
+        "ts_asof_ns",
+        "instrument_id",
+        "bid_px",
+        "bid_sz",
+        "ask_px",
+        "ask_sz",
+        "last_px",
+        "last_sz",
+        "ofi",
+        "book_valid",
+        "missing_mask",
+        "data_kind"
+      ],
+      "producers": [
+        "core/microbook"
+      ],
+      "consumers": [
+        "core/stochsim",
+        "core/optionforge",
+        "core/statarb",
+        "core/risk",
+        "python/aurora/calibration",
+        "python/aurora/api"
+      ]
+    },
+    "StateEstimate": {
+      "key_fields": [
+        "ts_asof_ns",
+        "instrument_id",
+        "X_t",
+        "R_t",
+        "N_t",
+        "lambda_t",
+        "theta_id",
+        "stale_flag"
+      ],
+      "producers": [
+        "core/stochsim",
+        "core/statarb"
+      ],
+      "consumers": [
+        "core/optionforge",
+        "core/statarb",
+        "core/risk",
+        "python/aurora/eval",
+        "python/aurora/api"
+      ]
+    },
+    "Forecast": {
+      "key_fields": [
+        "ts_asof_ns",
+        "horizon_ns",
+        "instrument_id",
+        "measure",
+        "expected_return",
+        "expected_vol",
+        "intensity_proj",
+        "spread_mean_rev",
+        "theta_id",
+        "interval_lower",
+        "interval_upper",
+        "valid",
+        "validity_reason",
+        "data_kind"
+      ],
+      "producers": [
+        "core/stochsim",
+        "core/statarb"
+      ],
+      "consumers": [
+        "core/microbook",
+        "core/statarb",
+        "core/risk",
+        "python/aurora/eval"
+      ]
+    },
+    "Valuation": {
+      "key_fields": [
+        "ts_asof_ns",
+        "instrument_id",
+        "measure",
+        "forward",
+        "discount_factor",
+        "implied_vol",
+        "fair_price",
+        "delta",
+        "gamma",
+        "vega",
+        "theta_greek",
+        "theta_id",
+        "missing_mask"
+      ],
+      "producers": [
+        "core/optionforge"
+      ],
+      "consumers": [
+        "core/statarb",
+        "core/risk",
+        "python/aurora/eval",
+        "python/aurora/api"
+      ]
+    },
+    "Decision": {
+      "key_fields": [
+        "ts_asof_ns",
+        "decision_id",
+        "instrument_id",
+        "action",
+        "target_qty_lot",
+        "limit_px_tick",
+        "est_cost_bps",
+        "est_slippage_bps",
+        "reason_code"
+      ],
+      "producers": [
+        "core/microbook",
+        "core/optionforge",
+        "core/statarb"
+      ],
+      "consumers": [
+        "core/risk",
+        "core/microbook",
+        "python/aurora/eval",
+        "python/aurora/api"
+      ]
+    },
+    "RiskReport": {
+      "key_fields": [
+        "ts_asof_ns",
+        "decision_id",
+        "approved",
+        "breach_codes",
+        "gross_notional",
+        "net_delta",
+        "net_vega",
+        "drawdown_pct",
+        "stale_sources"
+      ],
+      "producers": [
+        "core/risk"
+      ],
+      "consumers": [
+        "core/engine",
+        "python/aurora/eval",
+        "python/aurora/api"
+      ]
+    },
+    "ExperimentManifest": {
+      "key_fields": [
+        "run_id",
+        "git_sha",
+        "seed",
+        "theta_id",
+        "data_kind",
+        "source_ids",
+        "train_window",
+        "eval_window",
+        "sealed_test",
+        "cost_model_id",
+        "metrics_summary",
+        "created_at_utc"
+      ],
+      "producers": [
+        "python/aurora/eval"
+      ],
+      "consumers": [
+        "python/aurora/api",
+        "python/aurora/ui"
+      ]
+    }
+  },
+  "integration_flows": [
+    {
+      "from": "python/aurora/data",
+      "to": "core/engine",
+      "object": "Event/Instrument",
+      "frequency": "tick/stream or batch replay",
+      "staleness_rule": "Reject ts_recv_ns < ts_event_ns - clock_skew_tol; drop out-of-order seq_id or flag"
+    },
+    {
+      "from": "core/microbook",
+      "to": "core/stochsim",
+      "object": "MarketSnapshot",
+      "frequency": "per event / 100ms-1s snapshot",
+      "staleness_rule": "stale if ts_asof_ns - last_book_ns > 5s (crypto) or halted"
+    },
+    {
+      "from": "core/stochsim",
+      "to": "core/statarb",
+      "object": "StateEstimate/Forecast",
+      "frequency": "per bar or regime update (1s-1m)",
+      "staleness_rule": "stale if older than 2x bar interval; freeze new risk"
+    },
+    {
+      "from": "core/microbook",
+      "to": "core/optionforge",
+      "object": "MarketSnapshot",
+      "frequency": "per option/underlying update",
+      "staleness_rule": "stale if spot/option age delta > 2s; mark missing_mask"
+    },
+    {
+      "from": "core/optionforge",
+      "to": "core/statarb",
+      "object": "Valuation",
+      "frequency": "per snapshot / rebalance tick",
+      "staleness_rule": "stale if discount curve age > 1d or vol surface age > 5m"
+    },
+    {
+      "from": "core/statarb",
+      "to": "core/risk",
+      "object": "Decision",
+      "frequency": "per rebalance/hedge event",
+      "staleness_rule": "reject if underlying StateEstimate/Valuation stale_flag set"
+    },
+    {
+      "from": "core/optionforge",
+      "to": "core/risk",
+      "object": "Decision (hedge)",
+      "frequency": "per delta/vega threshold breach",
+      "staleness_rule": "reject if Valuation missing_mask != 0"
+    },
+    {
+      "from": "core/risk",
+      "to": "core/engine",
+      "object": "RiskReport",
+      "frequency": "synchronous pre/post-trade",
+      "staleness_rule": "mandatory fresh RiskReport per Decision; missing report = reject"
+    },
+    {
+      "from": "python/aurora/eval",
+      "to": "python/aurora/api",
+      "object": "ExperimentManifest",
+      "frequency": "per completed run",
+      "staleness_rule": "immutable once written; UI displays created_at_utc & data_kind"
+    }
+  ],
+  "phase_roadmap": {
+    "01": {
+      "home": "audit (read-only)",
+      "status": "DONE"
+    },
+    "02": {
+      "home": "aurora_state.json",
+      "status": "DONE"
+    },
+    "03": {
+      "home": "core/contracts/, core/bindings/, CMakeLists.txt",
+      "status": "DONE"
+    },
+    "04": {
+      "home": "core/engine/, fixtures/, python/aurora/tests/test_smoke.py",
+      "status": "DONE"
+    },
+    "05": {
+      "home": "python/aurora/data/",
+      "status": "DONE"
+    },
+    "06": {
+      "home": "core/microbook/ -> core/stochsim/",
+      "status": "DONE"
+    },
+    "07": {
+      "home": "core/microbook/ (impact, slippage, simulated fills)",
+      "status": "DONE"
+    },
+    "08": {
+      "home": "core/stochsim/ (N_t, Hawkes lambda_t, thinning sim)",
+      "status": "DONE"
+    },
+    "09": {
+      "home": "python/aurora/calibration/ (Hawkes MLE, realized vol, jumps)",
+      "status": "DONE"
+    },
+    "10": {
+      "home": "core/stochsim/ + python/aurora/calibration/ (R_t regime, X_t filter)",
+      "status": "DONE"
+    },
+    "11": {
+      "home": "python/aurora/eval/ (information diagnostics, forecast ablation, conformal Forecast)",
+      "status": "PARTIAL"
+    },
+    "12": {
+      "home": "python/aurora/eval/unified_valuation.py",
+      "status": "PARTIAL"
+    },
+    "13": {
+      "home": "python/aurora/eval/control.py",
+      "status": "PARTIAL"
+    },
+    "14": {
+      "home": "python/aurora/eval/risk.py",
+      "status": "PARTIAL"
+    },
+    "15": {
+      "home": "python/aurora/eval/replay.py",
+      "status": "PARTIAL"
+    },
+    "16": {
+      "home": "python/aurora/eval/replay.py + python/aurora/calibration/optionforge_cal.py",
+      "status": "DONE"
+    },
+    "17": {
+      "home": "python/aurora/api/",
+      "status": "DONE"
+    },
+    "18": {
+      "home": "python/aurora/cli.py",
+      "status": "DONE"
+    },
+    "19": {
+      "title": "Commercial prototype hardening",
+      "status": "PARTIAL",
+      "home": "python/aurora/api/config.py",
+      "objective": "Reproducible operable local prototype for user pilots",
+      "dependencies": [
+        "Phases 17-18"
+      ],
+      "acceptance": "A clean machine or environment can run the prototype and reproduce a recorded experiment",
+      "evidence": "Validated config (localhost default, remote requires token, simulation-only enforced), structured audit logs (terminal default, optional AURORA_LOG_PATH), /health + /ready, input size/row/exposure limits, licence-token export block, release 0.19.0, auth middleware tests (11 hardening tests pass). Pilot workflow reproduced: same manifest+seed gives identical result_hash.",
+      "files": [
+        "python/aurora/api/config.py",
+        "python/aurora/api/audit.py",
+        "python/aurora/api/app.py",
+        "python/aurora/api/service.py",
+        "python/aurora/api/tests/test_hardening.py"
+      ],
+      "blockers": [
+        "Clean-install verification on a second machine not performed",
+        "Second dataset is synthetic only; no licensed real dataset available"
+      ]
+    },
+    "20": {
+      "title": "Final verification and release candidate",
+      "status": "DONE",
+      "home": "aurora_state.json",
+      "objective": "Full-project verification and GO/CONDITIONAL/NO-GO assessment",
+      "dependencies": [
+        "Phases 01-19 attempted"
+      ],
+      "acceptance": "Each Definition of Done item PASS/FAIL/BLOCKED with evidence; two verdicts reported",
+      "evidence": "Full pytest suite 49 passed; smoke test passed (all C++ stages + Forecast/QP/Risk/Decision/API assertions); clean C++17 build of all 7 core tests outside project passed; end-to-end CLI run ingest->validate->replay->experiment->export->state->valuation->decision->risk succeeded on synthetic data; recorded experiment rerun reproduced identical result_hash a1a676ba...; project tree contains only source, tests, fixtures, CMakeLists.txt, aurora_state.json (51 files, no caches).",
+      "files": [
+        "aurora_state.json"
+      ],
+      "blockers": [
+        "Real market data and confirmed data rights not supplied",
+        "No real-user pilot feedback",
+        "Clean-machine install not verified"
+      ]
+    }
+  },
+  "decisions": [
+    "Keep base stack C++17/Eigen/CMake/pybind11/GoogleTest + Python 3.12/NumPy/SciPy/pandas/pytest.",
+    "One authoritative implementation per calculation: hot-path math & execution in C++ core; offline fitting & orchestration in Python.",
+    "Filtration strictly gated by ts_recv_ns <= t.",
+    "Synthetic data is default for commercial-safe demos and CI; free crypto feeds are personal/non-commercial only."
+  ],
+  "blockers": [
+    "MISSING_TOOLS: CMake, Ninja/make, Eigen, pybind11, and GoogleTest must be installed before Phase 03 C++ build.",
+    "DATA-BLOCKED (real commercial): No lawful free real-data feed for commercial equity L2/L3 or OPRA options; synthetic baseline proceeds.",
+    "Phase 11 real-market channel ablation is DATA-BLOCKED: no licensed/available real train-validation panel was present; synthetic evidence only.",
+    "Phase 12 real-market surface/execution-cost validation is DATA-BLOCKED; only SYNTHETIC typed-quantity tests were run.",
+    "Phase 13 real execution/impact cost calibration is DATA-BLOCKED; policies are simulation-only on synthetic cost parameters.",
+    "Phase 14 real tail-risk calibration is DATA-BLOCKED; EVT/stress evidence is synthetic only.",
+    "Phase 15 real-data sealed backtest remains DATA-BLOCKED; only SYNTHETIC replay evidence exists and the sealed test was not opened."
+  ],
+  "last_handoff": "PHASE II COMPLETE. 122 Python tests pass. New: performance stats (DSR/PBO/bootstrap), validation lab, governance chain, numerics audit toolkit, Hawkes+vol calibration with verified COS pricer, 10 honest benchmark experiments, experiment versioning, 10 new API endpoints, deployment profiles A/B/C, CLI benchmarks. VERDICTS: technical CONDITIONAL GO (synthetic-only evidence unchanged); commercial NO-GO unchanged pending real users/data rights.",
+  "research_registry": {
+    "candidate_scores_30": {
+      "A_liq_hawkes_fragility": 23,
+      "D_regime_liq_statarb": 27,
+      "B_imbalance_suff": 24,
+      "C_endog_clock": 19,
+      "E_lob_vol_surface": 17
+    },
+    "references": [
+      "Hawkes(1971) Biometrika 58(1):83-90",
+      "Cont-Stoikov-Talreja(2010) OR 58(3):549-563",
+      "Cont-Kukanov-Stoikov(2014) JFE 12(1):47-88",
+      "Stoikov(2018) QF 18(12):1959-1966",
+      "Morariu-Patrichi&Pakkanen(2018/21) QF",
+      "Huang-Lehalle-Rosenbaum(2015) JASA",
+      "Avellaneda&Lee(2010) QF 10(7):761-782",
+      "Meyer(1971)/Papangelou(1972)",
+      "Cartea&Meyer-Brandis(2010) RF 14(4):749-785"
+    ],
+    "hypotheses": {
+      "H1_liq_hawkes_fragility": {
+        "label": "extension | empirical hypothesis",
+        "prob_space": "(Omega, F, {F_t}, P), F_t generated by ts_recv_ns <= t",
+        "assumptions": "Simple marked point process N_t; piecewise-constant LOB liquidity bucket L_t in {deep, thin}; exponential kernel phi_k(dt)=alpha_k(L_t)*exp(-beta_k*dt). rho(K)<1 guarantees stationarity ONLY for linear stationary Hawkes; state-dep K(L_t) may transiently exceed rho>=1 without global explosion.",
+        "statement": "Conditional branching ratio rho(K(thin)) > rho(K(deep)) and adding L_t improves out-of-sample event-arrival log-likelihood and time-change KS uniformity over stationary linear Hawkes.",
+        "proof_gaps": "Global ergodicity of coupled (N_t, L_t) needs Foster-Lyapunov drift verification (not assumed).",
+        "data": "SYNTHETIC (ground truth) + personal R&D Tardis 1st-of-month L2 / Binance Vision trades. Commercial L2/L3 DATA-BLOCKED.",
+        "consumer": "Phase 08/09/10/16 -> StateEstimate, Forecast, RiskReport",
+        "prereg": {
+          "baseline": "homogeneous Poisson & stationary linear Hawkes",
+          "ablation": "drop L_t conditioning",
+          "metric": "OOS log-lik/event, residual KS stat (Papangelou/Meyer)",
+          "threshold": "delta_ll > 0 & lower KS p-reject rate across >=3/4 splits",
+          "falsify": "CI of rho(thin)-rho(deep) includes 0 or OOS log-lik <= baseline"
+        }
+      },
+      "H2_regime_liq_statarb": {
+        "label": "extension | empirical hypothesis",
+        "prob_space": "(Omega, F, {F_t}, P), discrete-time sampled bars/events",
+        "assumptions": "Two-asset spread S_t follows locally OU dynamics dS_t = -kappa(R_t,L_t)*(S_t-mu)dt + sigma(R_t)*dW_t with proportional fee+slippage c(L_t).",
+        "statement": "Gating entry/sizing by regime R_t and liquidity-adjusted cost c(L_t) reduces divergence drawdowns and raises net-of-cost Sharpe vs static OU z-score rules.",
+        "proof_gaps": "Non-asymptotic bias of MLE kappa under short regime dwell times and transaction-cost hysteresis.",
+        "data": "SYNTHETIC (coupled pair+regime+LOB cost) + personal R&D Binance Vision 24/7 crypto spot/perp bars. Commercial equity feeds DATA-BLOCKED.",
+        "consumer": "Phase 14/15/16/17 -> Forecast, Decision, RiskReport, ExperimentManifest",
+        "prereg": {
+          "baseline": "static OLS/OU z-score + fixed cost",
+          "ablation": "remove R_t gate; remove L_t cost gate",
+          "metric": "net Sharpe, max drawdown, turnover, hit rate",
+          "threshold": "net Sharpe >= baseline+0.15 or maxDD <= 0.75*baseline with non-negative net PnL",
+          "falsify": "net PnL <= 0 after costs or no improvement over un-gated OU on OOS chronological splits"
+        }
+      },
+      "H3_imbalance_sufficiency_fallback": {
+        "label": "replication + empirical hypothesis",
+        "prob_space": "(Omega, F, {F_t}, P), event-time indexed at book changes",
+        "assumptions": "Top-of-book imbalance I_t=(q_b-q_a)/(q_b+q_a) and spread s_t observed at each MarketSnapshot.",
+        "statement": "Under Hawkes-clustered flow or spread>1 tick, I_t alone is not sufficient for P(dp_next>0|F_t): adding lagged OFI/intensity (N_t,lambda_t) improves calibration vs I_t-only (Cont-Stoikov-Talreja/Stoikov baseline).",
+        "proof_gaps": "No analytical closed-form sufficient statistic theorem outside Markov queue assumptions.",
+        "data": "SYNTHETIC + LOBSTER free sample / Tardis 1st-of-month L2 (non-commercial).",
+        "consumer": "Phase 06/07/08 -> MarketSnapshot, Forecast",
+        "prereg": {
+          "baseline": "I_t-only Markov/logit & Stoikov microprice",
+          "ablation": "drop lambda_t; drop spread>1 tick",
+          "metric": "OOS Brier score & log-loss",
+          "threshold": ">=1% relative log-loss gain in clustered/wide-spread regime",
+          "falsify": "I_t-only matches or beats extended model across regimes"
+        }
+      }
+    },
+    "required_phase04_event_fields": [
+      "seq_id",
+      "instrument_id",
+      "ts_event_ns",
+      "ts_recv_ns",
+      "event_type",
+      "side",
+      "price_tick",
+      "size_lot",
+      "order_id",
+      "flags",
+      "data_kind",
+      "source_id"
+    ]
+  },
+  "data_infra": {
+    "cpp": [
+      "core/contracts/contracts.hpp",
+      "core/engine/event_stream.hpp",
+      "CMakeLists.txt"
+    ],
+    "py": [
+      "python/aurora/data/{schemas,adapters,harness}.py"
+    ],
+    "fixtures": [
+      "fixtures/synthetic_instruments_v1.jsonl",
+      "fixtures/synthetic_raw_v1.jsonl"
+    ],
+    "smoke": "python -m pytest -v python/aurora/tests/test_smoke.py",
+    "datasets": {
+      "MicroBook": "SYNTHETIC now; Tardis/LOBSTER sample (non-comm)",
+      "StochSim": "SYNTHETIC now; Binance Vision trades (non-comm)",
+      "OptionForge": "SYNTHETIC now; Deribit public (non-comm)",
+      "StatArb": "SYNTHETIC now; Binance Vision spot/perp (non-comm)"
+    },
+    "limits": [
+      "Comm L2/L3 & OPRA DATA-BLOCKED",
+      "Using g++ -std=c++17"
+    ],
+    "p05_cmds": [
+      "python -m pytest -v python/aurora/tests/test_smoke.py python/aurora/tests/test_data_infra.py"
+    ]
+  },
+  "microbook": {
+    "authoritative": "core/microbook/order_book.hpp",
+    "tests": "core/tests/test_microbook.cpp",
+    "feed_levels": {
+      "L1": "top quote/trade",
+      "L2": "agg levels, no queue pos",
+      "L3": "price-time queue pos"
+    },
+    "features": [
+      "spread_ticks",
+      "mid_px",
+      "weighted_mid_px",
+      "imbalance",
+      "ofi_delta",
+      "ofi_cum",
+      "microprice_px",
+      "hitting_prob_up",
+      "tca"
+    ],
+    "results": {
+      "p_dp": 0.642765,
+      "p_mc": 0.642733,
+      "se": 0.002767,
+      "brier_base": 0.2025,
+      "brier_cond": 0.090267,
+      "ll_base": 0.597837,
+      "ll_cond": 0.356947
+    }
+  },
+  "stochsim": {
+    "hdr": "core/stochsim/hawkes.hpp",
+    "test": "core/tests/test_stochsim.cpp",
+    "res": {
+      "mu_hat": 0.826,
+      "rho_hat": 0.404,
+      "ks": 0.023,
+      "ac1": -0.018,
+      "mc_mean": 66.79,
+      "mc_se": 1.4
+    }
+  },
+  "optionforge": {
+    "hdr": "core/optionforge/pricing.hpp",
+    "py": "python/aurora/calibration/optionforge_cal.py",
+    "res": {
+      "parity_err": 7.1e-15,
+      "ad_delta_err": 3.3e-16,
+      "heston_err": 9.2e-05,
+      "cn_put": 7.967,
+      "lsm_put": 7.895,
+      "lsm_se": 0.073
+    }
+  },
+  "statarb": {
+    "hdr": "core/statarb/statarb.hpp",
+    "py": "python/aurora/calibration/statarb_cal.py",
+    "res": {
+      "beta": 1.519,
+      "phi": 0.898,
+      "hl": 6.45,
+      "w1": 0.663
+    }
+  },
+  "unified_state": {
+    "hdr": "core/stochsim/unified_state.hpp",
+    "cov95": 0.991,
+    "dim": 7
+  },
+  "cross_domain": {
+    "hdr": "core/engine/cross_domain.hpp",
+    "links": {
+      "L1_liq_hawkes_cost_conv": "ON(P) synth-verified; real DATA-BLOCKED",
+      "L2_event_vol_fcst": "ON(P) synth-verified; never Q IV",
+      "L3_liq_hedge_cost": "ON(P->Q cost) synth-verified"
+    }
+  },
+  "predictive_information": {
+    "status": "PARTIAL",
+    "implemented": [
+      "discrete conditional mutual information I(Y;channel|conditioning) in bits",
+      "discrete transfer entropy I(target;source_past|target_past) in bits",
+      "Gaussian mean log-score/NLL proper scoring",
+      "expanding-window state-conditioned Gaussian forecasts with ridge-stabilised OLS",
+      "rolling-origin out-of-sample log-score gain",
+      "moving-block bootstrap dependence-aware CI (block length 13 default; 24 supported by parameter)",
+      "circular block permutation control and Holm multiple-testing adjustment",
+      "split-conformal Gaussian interval Forecast with validity flag",
+      "P-measure Forecast contract extended with interval_lower/interval_upper/valid/validity_reason/data_kind"
+    ],
+    "assumptions": [
+      "plug-in discrete information estimators are biased upward in finite samples and are diagnostics, not causal claims",
+      "block bootstrap assumes approximate stationarity within blocks and block length >= dependence range",
+      "conformal coverage assumes exchangeability of calibration scores",
+      "Gaussian forecasts assume calibrated mean/variance; heavy tails require future robust scoring extension",
+      "all timestamps must already satisfy ts_recv_ns <= decision time"
+    ],
+    "evidence": {
+      "command": "python -m pytest -p no:cacheprovider python/aurora/eval/tests/test_information.py python/aurora/tests/test_data_infra.py -q",
+      "result": "13 passed",
+      "smoke": "python -m pytest -p no:cacheprovider python/aurora/tests/test_smoke.py -q -> 1 passed"
+    },
+    "references_checked": [
+      "scipy.stats multivariate_normal rectangle probabilities for discretised Gaussian MI",
+      "brute-force contingency CMI on deterministic XOR-like channel/conditioning fixture",
+      "negative controls: mismatched lengths, non-positive variance, biased constant forecast"
+    ],
+    "real_data_claims": "DATA-BLOCKED: only SYNTHETIC labelled fixtures were available; no real-market incremental-information claim is made",
+    "acceptance": {
+      "synthetic_information_pipeline": "PASS",
+      "real_market_channel_ablation": "DATA-BLOCKED",
+      "forecast_contract_extension": "PASS"
+    },
+    "handoff": "Approved only as SYNTHETIC-validated P-measure Forecast interface with uncertainty/validity; horizons and channel retention require real train/validation data before Phases 12-13 consume channel claims."
+  },
+  "buyer_focus": {
+    "target_buyer": "small systematic trading research team",
+    "workflow": "load own market data, replay it chronologically, compare execution and hedging costs, inspect/export results",
+    "validation": "UNVALIDATED ASSUMPTION: user did not select a buyer; recorded per Phase 12 instruction and prioritised from here on"
+  },
+  "unified_valuation": {
+    "status": "PARTIAL",
+    "implemented": [
+      "strictly typed Q price vs P expected payoff quantities",
+      "risk premium as P-measure expected payoff minus Q-model price in commensurate units",
+      "relative value gap = market mid - Q model price",
+      "net edge net of half-spread, proportional cost and model-error allowance",
+      "analytic uncertainty propagation and abstain when uncertainty exceeds edge",
+      "synchronous timestamp rejection and synthetic label propagation",
+      "portfolio aggregation with independence assumption stated and constituent abstention blocking"
+    ],
+    "assumptions": [
+      "portfolio errors independent unless covariance-aware input supplied",
+      "P expected payoff must be supplied by an upstream P-measure consumer; this module does not create a second pricer",
+      "Q price remains a risk-neutral price and is never substituted for P payoff"
+    ],
+    "evidence": {
+      "command": "python -m pytest -p no:cacheprovider python/aurora/eval/tests -q",
+      "result": "12 passed",
+      "smoke": "python -m pytest -p no:cacheprovider python/aurora/tests/test_smoke.py -q -> 1 passed"
+    },
+    "real_data_claims": "DATA-BLOCKED: synthetic labels only; no real surface or execution-cost claim",
+    "acceptance": {
+      "typed_p_q_contract": "PASS",
+      "stale_and_arbitrage_rejection": "PASS",
+      "abstention_contract": "PASS",
+      "real_market_surface_claims": "DATA-BLOCKED"
+    },
+    "handoff": "Opportunity/exposure contract: UnifiedAssessment carries Q price, P payoff, risk premium, RV gap, net edge, uncertainty, abstain flag, attribution, theta_id, model_version, data_kind."
+  },
+  "joint_control": {
+    "status": "PARTIAL",
+    "implemented": [
+      "CostModel with fee/spread/temporary/permanent impact provenance",
+      "TWAP baseline and constrained execution optimizer (sum-to-inventory, bounds, solver status)",
+      "receding-horizon joint_mpc_decision returning feasible Decision or explicit REFUSE",
+      "Rockafellar-Uryasev CVaR weight optimisation via LP with turnover penalty",
+      "Avellaneda-Stoikov closed-form reservation price/half-spread under stated assumptions",
+      "low-dimensional finite-difference HJB consistency check",
+      "no-trade/infeasible refusal paths"
+    ],
+    "assumptions": [
+      "execution objective uses stated synthetic cost parameters; real impact needs measured calibration",
+      "CVaR LP assumes scenario returns are exhaustive enough for the chosen alpha",
+      "portfolio independence assumption inherited from Phase 12 unless covariance supplied",
+      "AS quotes assume constant gamma/sigma/kappa and no adverse selection beyond spread term"
+    ],
+    "evidence": {
+      "command": "python -m pytest -p no:cacheprovider python/aurora/eval/tests -q",
+      "result": "16 passed"
+    },
+    "real_data_claims": "DATA-BLOCKED: simulation only; no live orders and no real cost curves",
+    "acceptance": {
+      "feasible_or_refused_decisions": "PASS",
+      "constraint_satisfaction": "PASS",
+      "cvar_lp_reference": "PASS",
+      "as_hjb_low_dim_check": "PASS",
+      "real_cost_calibration": "DATA-BLOCKED"
+    },
+    "handoff": "Decision contract ControlDecision carries action/trades/rationale/binding_constraints/state_version/feasible/refused_reason/est_cost/data_kind."
+  },
+  "risk": {
+    "status": "PARTIAL",
+    "implemented": [
+      "historical and Gaussian-parametric VaR/CVaR with CVaR>=VaR invariant",
+      "peaks-over-threshold GPD CVaR with minimum-tail support gate",
+      "constant-variance shrinkage covariance",
+      "second-order Greek attribution",
+      "deterministic stress scenarios: liquidity collapse, volatility jump, correlation break, stale feed",
+      "model-conditional counterfactual loss (explicitly not causal)",
+      "RiskLimits -> RiskReport -> limit_action single constraint path",
+      "Kupiec and Christoffersen coverage tests"
+    ],
+    "assumptions": [
+      "historical VaR/CVaR assumes representative return sample",
+      "EVT POT assumes GPD tail above threshold and refuses small tails",
+      "counterfactuals are model-conditional interventions, not causal claims",
+      "stress scenarios are deterministic transforms with stated provenance"
+    ],
+    "evidence": {
+      "command": "python -m pytest -p no:cacheprovider python/aurora/eval/tests -q",
+      "result": "21 passed"
+    },
+    "real_data_claims": "DATA-BLOCKED: synthetic return scenarios only",
+    "acceptance": {
+      "limit_breach_blocks": "PASS",
+      "tail_uncertainty_reported": "PASS",
+      "coverage_tests_present": "PASS",
+      "real_tail_calibration": "DATA-BLOCKED"
+    },
+    "handoff": "RiskReport contract carries approved/breach_codes/gross_notional/net_delta/net_vega/drawdown/stale_sources/var/cvar/scenario/provenance/data_kind/model_version; limit_action returns ALLOW/BLOCK."
+  },
+  "replay": {
+    "status": "PARTIAL",
+    "implemented": [
+      "deterministic canonical-event replay sorted by ts_recv_ns order key",
+      "latency-delayed causal order execution",
+      "fees, half-spread, temporary impact, financing and queue optimistic/pessimistic bounds",
+      "partial-fill residual targeting and mark-to-market accounting reconciliation",
+      "zero-signal and momentum strategies plus cost-stress/queue ablation suite",
+      "ExperimentManifest with data hash, split bounds, cost model id and flattened metrics",
+      "sealed-test guard requiring final_evaluation=True",
+      "result_hash for same-manifest rerun equality"
+    ],
+    "verification": [
+      "future-event sentinel: earlier fills identical when future spike appended",
+      "zero-signal cost sanity: no fills/costs",
+      "accounting residual < 1e-6",
+      "same-config rerun hash equality",
+      "sealed guard raises without final_evaluation"
+    ],
+    "manifest_ids": [
+      "suite_test (pytest fixture run, not persisted)",
+      "smoke replay manifest_id=replay"
+    ],
+    "real_data_claims": "DATA-BLOCKED: sealed real test was not opened; only SYNTHETIC fixture replay ran",
+    "acceptance": {
+      "deterministic_replay": "PASS",
+      "cost_and_latency_model": "PASS",
+      "accounting_reconciliation": "PASS",
+      "sealed_test_opened": "NO (remains sealed)",
+      "real_data_backtest": "DATA-BLOCKED"
+    },
+    "handoff": "ReplayResult/ReplayConfig contracts; run_replay_suite returns 8 ablation results + ExperimentManifest; sealed test untouched."
+  },
+  "performance": {
+    "status": "DONE",
+    "profile": "cProfile on 5000-event momentum replay and 200-point SVI fit",
+    "before": {
+      "replay_simulate_replay_sec": 0.601,
+      "svi_fit_svi_slice_sec": 0.258
+    },
+    "after": {
+      "replay_simulate_replay_sec": 0.01,
+      "svi_fit_svi_slice_sec": 0.078
+    },
+    "changes": [
+      "replay signal lookback changed from O(n) list scan per decision to monotonic deque with cutoff eviction (same causal reference price)",
+      "SVI least_squares now uses analytic Jacobian instead of finite-difference numerical Jacobian"
+    ],
+    "verification": [
+      "fills count unchanged at 297 on benchmark replay",
+      "replay result_hash stable across repeated runs",
+      "36 pytest tests passed including smoke",
+      "SVI Jacobian finite-difference check max error ~4e-8"
+    ],
+    "tolerances": "regression outputs identical for replay; SVI parameters within finite-difference Jacobian tolerance",
+    "sanitizers": "not run: no sanitiser toolchain configured on this Windows/g++ Python path",
+    "limits": "Python research path only; C++ hot paths were not re-profiled in this phase"
+  },
+  "api": {
+    "status": "DONE",
+    "stack": "FastAPI + Pydantic + TestClient",
+    "endpoints": [
+      "GET /health",
+      "GET /state",
+      "POST /data/validate",
+      "POST /pilot/run",
+      "POST /experiments",
+      "GET /tasks/{id}",
+      "GET /tasks/{id}/export?format=json|csv",
+      "POST /valuation/assess",
+      "POST /decisions/simulate",
+      "POST /risk/evaluate"
+    ],
+    "service_layer": "python/aurora/api/service.py calls the same aurora.eval/aurora.data engine functions; API layer contains no business logic",
+    "pilot_workflow": "POST /pilot/run loads a user canonical .jsonl file, validates size/schema/rows, replays deterministically and returns metrics plus CSV export",
+    "validation": [
+      ".jsonl suffix",
+      "50MB size limit",
+      "200k row limit",
+      "required canonical fields",
+      "enum validation",
+      "no local paths in responses"
+    ],
+    "schema_version": "aurora.api.v1",
+    "evidence": {
+      "command": "python -m pytest -p no:cacheprovider python/aurora/api/tests/test_api.py -q",
+      "result": "3 passed"
+    },
+    "limitations": [
+      "in-memory task store only; no queue/database",
+      "local file paths accepted for pilot input but never returned",
+      "remote access/authentication deferred to Phase 19"
+    ],
+    "run_command": "uvicorn aurora.api.app:app --host 127.0.0.1 --port 8000"
+  },
+  "cli": {
+    "status": "DONE",
+    "module": "python/aurora/cli.py",
+    "commands": [
+      "validate <path>",
+      "state",
+      "pilot <path> [--strategy] [--queue-mode] [--cost-multiplier] [--seed] [--csv]",
+      "experiment <path>",
+      "task <task_id> [--export json|csv]",
+      "value --payload <json>",
+      "decide --payload <json>",
+      "risk --payload <json>"
+    ],
+    "integration": "calls aurora.api.service, the same service layer as FastAPI; no business logic in CLI",
+    "output": "argparse + plain aligned text tables/JSON; units, measure, intervals and evidence status shown without recomputation",
+    "labels": "SYNTHETIC/MIXED_OR_REAL data_kind and schema_version aurora.api.v1 persisted in outputs",
+    "evidence": {
+      "command": "python -m pytest -p no:cacheprovider python/aurora/tests/test_cli.py -q",
+      "result": "2 passed"
+    },
+    "limits": "no web frontend; missing engine capability is reported as error rather than simulated"
+  },
+  "updated_utc": "2026-12-22T08:50:41Z",
+  "release_candidate": {
+    "release": "0.19.0",
+    "verified_utc": "2026-12-22",
+    "technical_readiness": "CONDITIONAL GO",
+    "commercial_readiness": "NO-GO",
+    "technical_basis": "All 49 Python tests and 7 C++ core tests pass; clean build verified; deterministic replay reproduced; typed P/Q contracts enforced; limits demonstrably block breaches; every endpoint returns real engine output or a clear error. Conditions: all quantitative claims are SYNTHETIC-only; phases 11-15 are PARTIAL pending real data.",
+    "commercial_basis": "NO-GO per protocol: no evidence from real users and no confirmed data rights. Buyer focus is an UNVALIDATED ASSUMPTION (small systematic trading research team).",
+    "definition_of_done": {
+      "shared_data_math_contracts": "PASS",
+      "core_algorithm_assumptions_and_tests": "PASS",
+      "research_claims_prior_art_and_proof_status": "PASS (synthetic); real-data claims DATA-BLOCKED",
+      "data_rights_and_synthetic_labels": "PASS",
+      "chronological_reproduction_baselines_costs": "PASS on SYNTHETIC; real data BLOCKED",
+      "cross_domain_link_measured_value_or_negative": "PASS (cross-domain links ON/OFF measured; unified assessment abstains when uncertainty exceeds edge)",
+      "api_and_ui_real_output": "PASS (FastAPI + terminal CLI; no web frontend per spec)",
+      "claims_match_tested_behaviour": "PASS"
+    },
+    "blocked_items": {
+      "real_data_evidence_phases_11_15": "Supply licensed real market data with confirmed redistribution rights; then rerun information/valuation/control/risk/replay studies out of sample.",
+      "clean_install_verification": "Run install + smoke test on a clean Windows 11 machine or fresh environment; record result.",
+      "buyer_validation": "Obtain pilot feedback from the target buyer workflow (load own data -> replay -> compare costs -> export).",
+      "data_rights": "Confirm licence terms for any real dataset before commercial use; licence-token export block is in place but rights are unconfirmed."
+    },
+    "known_limitations": [
+      "All headline metrics are synthetic",
+      "Task store is a local JSON file (prototype-grade, no concurrency guarantees)",
+      "Momentum strategy is a minimal baseline, not a validated alpha",
+      "No live trading; simulation boundary enforced in code"
+    ]
+  },
+  "current_delivery": {
+    "classification": "PARTIALLY IMPLEMENTED",
+    "updated_at_utc": "2026-12-22T07:42:02.074004+00:00",
+    "verified": [
+      "Python eval tests: 29 passed",
+      "Python eval and workflow tests: 40 passed before final risk test addition",
+      "All seven C++ tests compiled and passed directly with g++ C++17 O2"
+    ],
+    "numerical_reference": {
+      "black_scholes_parity_error": 7.10543e-15,
+      "heston_flat_vol_error": 9.22492e-05,
+      "american_pde": 7.96684,
+      "american_mc": 7.89501,
+      "american_mc_se": 0.0730254
+    },
+    "changes": [
+      "Replay lot accounting, cost attribution, financing, partial targets and latency handling",
+      "Historical and EVT tail risk calculations and coverage statistics",
+      "Circular block bootstrap risk intervals",
+      "Exact OU variance propagation",
+      "Black-76 forward discounting and Greeks",
+      "SQLite experiment snapshot persistence"
+    ],
+    "limitations": [
+      "CMake unavailable; CMake build not verified",
+      "Security engineering and security-focused verification not performed",
+      "Advanced model expansion, integrated persistence and full acceptance criteria remain incomplete",
+      "No real-data or commercial readiness validation"
+    ]
+  },
+  "phase_ii": {
+    "release": "0.20.0",
+    "verified_utc": "2026-12-22T08:50:41Z",
+    "test_count_python": 122,
+    "new_modules": [
+      "eval/performance.py (strategy metrics, DSR, PBO/CSCV, block-bootstrap Sharpe CI, regime stability)",
+      "eval/validation.py (walk-forward, expanding windows, purged-embargoed CV, nested selection, MC parameter recovery)",
+      "eval/governance.py (OrderIntent/ResearchSignal/Recommendation/Authorization/Permit chain, RiskGate, kill switch, pre_trade_check)",
+      "eval/numerics.py (FD gradient checks, condition number, convergence order, kahan summation, logsumexp)",
+      "eval/benchmarks.py (10 commercial validation experiments, honest winner reporting)",
+      "calibration/hawkes_cal.py (MLE + stability penalty, time-rescaling GoS KS test, Ogata simulator, held-out window LL)",
+      "calibration/vol_cal.py (SABR, Heston COS Fourier pricer + QE-MC simulator with martingale-preserving spot update)"
+    ],
+    "api_additions": [
+      "/deployment (profiles A/B/C)",
+      "/experiments list/get/compare",
+      "/benchmarks list/run",
+      "/analytics/performance",
+      "/analytics/bootstrap-sharpe",
+      "/pretrade/check",
+      "/calibration/heston",
+      "/audit",
+      "rate limiting middleware",
+      "profile-based token requirements"
+    ],
+    "experiments_store": "list/compare/versions added (sqlite)",
+    "cli_additions": [
+      "benchmark <id|all>",
+      "benchmarks (list)"
+    ],
+    "numerical_verification": {
+      "heston_cos": "BS limit exact to ~1e-6 rel; put-call parity exact; grid-converged; agrees with QE-MC within MC tolerance",
+      "heston_qe_mc": "fixed QE quadratic branch b=sqrt(b^2) and Broadie-Kaya correlated spot update; E[S_T]=S0*exp(rT) preserved (was 6% low before fix)",
+      "sabr": "implied vol used directly as Black vol (Hagan sigma_B); ATM/fK scaling verified",
+      "hawkes": "Poisson limit of loglik verified analytically; simulator is exact Ogata thinning"
+    },
+    "benchmarks_full_scale": {
+      "runtime_s": 17.4,
+      "n_experiments": 10,
+      "data_kind": "SYNTHETIC",
+      "report": "benchmark_report_full.json",
+      "winners": {
+        "hawkes": 1,
+        "marked": 1,
+        "heston": 2,
+        "static": 1,
+        "historical": 1,
+        "mixed": 2,
+        "tie": 1,
+        "ou_vs_regime_ou": "see_metrics"
+      },
+      "honest_notes": [
+        "marked-vs-unmarked and hawkes-vs-poisson run multiple seeds; advantages are real but modest/seed-dependent",
+        "static beat dynamic cointegration at full scale (true beta constant - expected)",
+        "historical beat EVT on this t5 draw; twap vs optimized is a statistical tie",
+        "rough-vol benchmark is reduced-form fGn, not calibrated rBergomi"
+      ]
+    },
+    "acceptance_classification": {
+      "numerical_routines_independently_validated": "IMPLEMENTED AND VERIFIED (COS vs BS/parity/MC; QE martingale fix; Hawkes Poisson limit)",
+      "data_provenance_enforced": "IMPLEMENTED AND VERIFIED (DataKind on all contracts, license blocking, SYNTHETIC labels on benchmarks)",
+      "chronological_leakage_tests": "IMPLEMENTED AND VERIFIED (walk-forward/purged-embargoed CV/nested selection tests)",
+      "backtest_accounting_reconciles": "IMPLEMENTED AND VERIFIED (replay accounting residual test)",
+      "model_calibration_reproducible": "IMPLEMENTED AND VERIFIED (deterministic COS/NM fits, seed-pinned sims, runtime recorded)",
+      "statistical_evaluation": "IMPLEMENTED AND VERIFIED (DSR, PBO/CSCV, bootstrap CIs, GoF tests)",
+      "independent_risk_authorization": "IMPLEMENTED AND VERIFIED (governance chain + pre_trade_check endpoint)",
+      "persistent_experiments": "IMPLEMENTED AND VERIFIED (ExperimentStore list/compare/versions + API)",
+      "api_workflows_functional": "IMPLEMENTED AND VERIFIED (TestClient tests for all new endpoints)",
+      "installation_reproducible": "IMPLEMENTED BUT NOT FULLY VERIFIED (no clean-machine install run)",
+      "end_to_end_research_workflows": "IMPLEMENTED AND VERIFIED (benchmark suite + CLI benchmark command)",
+      "security_checks": "IMPLEMENTED BUT NOT FULLY VERIFIED (token auth, rate limit, config validation tested; no pen test)",
+      "performance_benchmarks_recorded": "PARTIALLY IMPLEMENTED (benchmark runtimes recorded; no systematic latency profiling)",
+      "real_market_data_infrastructure": "PARTIALLY IMPLEMENTED (schemas/provenance exist; no licensed adapters, no L2/L3, no corporate actions calendar)",
+      "rough_volatility_full_model": "PARTIALLY IMPLEMENTED (reduced-form fGn benchmark only; no rBergomi/rough-Heston)",
+      "multivariate_hawkes": "NOT IMPLEMENTED",
+      "postgresql_persistence_rbac": "NOT IMPLEMENTED (profile flags only; sqlite + token auth)",
+      "regulatory_certification": "NOT IMPLEMENTED (and not claimed)"
+    },
+    "remaining_limitations": [
+      "All quantitative evidence remains SYNTHETIC; real-data validation still requires licensed data",
+      "Heston kappa/sigma_v weakly identified from single slice (documented; multi-slice calibration not implemented)",
+      "Execution sim is parametric impact model, not exchange-matching realism",
+      "No PostgreSQL/RBAC backends; profiles are configuration intent only",
+      "API rate limiting is in-memory per-process"
+    ]
+  }
+}

@@ -1,0 +1,61 @@
+"""Canonical data, event normalization, validation, and leakage-safe experiment harness."""
+
+from .schemas import (
+    AssetClass,
+    CanonicalEvent,
+    CorporateAction,
+    DataKind,
+    EventType,
+    ExperimentManifest,
+    Forecast,
+    Instrument,
+    OptionType,
+    QuarantineRecord,
+    RejectReason,
+    Side,
+    canonical_event_jsonl,
+)
+from .adapters import (
+    adapt_raw_row,
+    load_instruments_jsonl,
+    normalize_stream_to_events,
+    sha256_file,
+    stream_jsonl,
+)
+from .harness import (
+    SealedTestError,
+    SplitBoundaries,
+    as_of_join,
+    build_manifest,
+    make_chronological_splits,
+    slice_split,
+    write_manifest,
+)
+
+__all__ = [
+    "AssetClass",
+    "CanonicalEvent",
+    "CorporateAction",
+    "DataKind",
+    "EventType",
+    "ExperimentManifest",
+    "Forecast",
+    "Instrument",
+    "OptionType",
+    "QuarantineRecord",
+    "RejectReason",
+    "Side",
+    "SealedTestError",
+    "SplitBoundaries",
+    "adapt_raw_row",
+    "as_of_join",
+    "build_manifest",
+    "canonical_event_jsonl",
+    "load_instruments_jsonl",
+    "make_chronological_splits",
+    "normalize_stream_to_events",
+    "sha256_file",
+    "slice_split",
+    "stream_jsonl",
+    "write_manifest",
+]

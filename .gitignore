@@ -1,0 +1,7 @@
+
+.pytest-research-temp/
+.pytest_cache/
+__pycache__/
+.venv/
+venv/
+.env
